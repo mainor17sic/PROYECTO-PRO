@@ -12,7 +12,8 @@ const ALIAS_PRODUCTOS = [
     { claves: ["lagarto", "lagartos"], menu: "Lagarto 🐊" }
 ];
 
-const TIMEOUT_HABLANDO_MS = 4000;
+const TIMEOUT_HABLANDO_MS = 4000;        // default para mensajes cortos
+const TIMEOUT_RESUMEN_MS = 12000;        // margen amplio para el resumen
 const TIMEOUT_NOTA_MS = 8000;
 const PAUSA_TRAS_ABORT_MS = 80;
 const GRACIA_POST_HABLA_MS = 400;
@@ -262,15 +263,27 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
                 timeoutHablandoRef.current = null;
             }
             hablandoRef.current = false;
-            if (modoVozRef.current) {
-                iniciarEscuchaSegura(150);
-            }
-            opciones.onEnd?.();
+
+            // Verificación extra: no encender mic hasta que TTS termine de verdad
+            const esperarFinTTS = () => {
+                if (window.speechSynthesis.speaking) {
+                    setTimeout(esperarFinTTS, 100);
+                    return;
+                }
+                if (modoVozRef.current) {
+                    iniciarEscuchaSegura(150);
+                }
+                opciones.onEnd?.();
+            };
+            esperarFinTTS();
         };
 
         utter.onend = finalizar;
         utter.onerror = finalizar;
-        timeoutHablandoRef.current = setTimeout(finalizar, TIMEOUT_HABLANDO_MS);
+
+        // Timeout dinámico: el resumen puede pedir más tiempo
+        const duracion = opciones.timeout || TIMEOUT_HABLANDO_MS;
+        timeoutHablandoRef.current = setTimeout(finalizar, duracion);
 
         timeoutSpeakRef.current = setTimeout(() => {
             try {
@@ -301,7 +314,7 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
     }, [onDesactivar, detenerEscucha]);
 
     // ----------------------------------------------------------
-    // PASOS DEL FLUJO (cada paso habla y cambia el estado)
+    // PASOS DEL FLUJO
     // ----------------------------------------------------------
     pasosRef.current.pedirCliente = () => {
         setEstadoSeguro('PEDIR_CLIENTE');
@@ -356,7 +369,8 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
             'deuda';
         hablar(
             `Resumen del pedido. Cliente: ${of.cliente}. Productos: ${productosTxt}. ` +
-            `Total: ${of.totalCuenta} quetzales. Método: ${metodoTxt}.`
+            `Total: ${of.totalCuenta} quetzales. Método: ${metodoTxt}.`,
+            { timeout: TIMEOUT_RESUMEN_MS }
         );
     };
     pasosRef.current.generarOrden = async () => {
