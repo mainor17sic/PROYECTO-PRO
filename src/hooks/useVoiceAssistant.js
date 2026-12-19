@@ -377,7 +377,7 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
         hablar(
             `Resumen del pedido. Cliente: ${of.cliente}. Productos: ${productosTxt}. ` +
             `Total: ${of.totalCuenta} quetzales. Método: ${metodoTxt}. ` +
-            `Diga generar orden para confirmar.`
+            `estado por confirmar.`
         );
     };
 
