@@ -3,15 +3,6 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 // ============================================================
 // CONFIGURACIÓN
 // ============================================================
-const PRODUCTOS_MENU = [
-    { nombre: "Pirujitos 🥖", precio: 1 },
-    { nombre: "Pirujos Grande 🥖", precio: 1 },
-    { nombre: "Pastelitos 🥯", precio: 2 },
-    { nombre: "Dulce 🥐", precio: 1 },
-    { nombre: "Torta 🍪", precio: 10 },
-    { nombre: "Lagarto 🐊", precio: 15 }
-];
-
 const ALIAS_PRODUCTOS = [
     { claves: ["pirujito", "pirujitos"], menu: "Pirujitos 🥖" },
     { claves: ["pirujo", "pirujos", "pirujo grande", "pirujos grandes", "pirujos grande"], menu: "Pirujos Grande 🥖" },
@@ -55,21 +46,19 @@ const palabrasANumero = (token) => {
 
 const extraerProductos = (frase) => {
     const norm = normalizar(frase);
-    const resultados = [];
-
     const candidatos = [];
     for (const alias of ALIAS_PRODUCTOS) {
         for (const clave of alias.claves) {
             const idx = norm.indexOf(clave);
             if (idx !== -1) {
-                candidatos.push({ idx, len: clave.length, menu: alias.menu, clave });
+                candidatos.push({ idx, menu: alias.menu, clave });
                 break;
             }
         }
     }
-
     candidatos.sort((a, b) => a.idx - b.idx);
 
+    const resultados = [];
     for (const c of candidatos) {
         const antes = norm.slice(0, c.idx).split(/\s+/).filter(Boolean);
         let cant = 1;
@@ -80,41 +69,19 @@ const extraerProductos = (frase) => {
         }
         resultados.push({ cant, menu: c.menu, clave: c.clave });
     }
-
     return resultados;
 };
 
-const esAfirmativo = (frase) => {
-    const n = normalizar(frase);
-    return /^(si|sip|claro|correcto|afirmativo|yes|ok|okay|va|simon)$/.test(n);
-};
-
-const esNegativo = (frase) => {
-    const n = normalizar(frase);
-    return /^(no|nop|nel|nunca|negativo)$/.test(n);
-};
-
-const esTerminarPedido = (frase) => {
-    const n = normalizar(frase);
-    return /(listo|eso es todo|es todo|siguiente|ya esta|ya|terminado|terminamos|nada mas|no mas)/.test(n);
-};
-
-const esMas = (frase) => {
-    const n = normalizar(frase);
-    return /(si|otro|mas|agrega|dame|quiero|tambien)/.test(n);
-};
-
+const esAfirmativo = (frase) => /^(si|sip|claro|correcto|afirmativo|yes|ok|okay|va|simon)$/.test(normalizar(frase));
+const esNegativo = (frase) => /^(no|nop|nel|nunca|negativo)$/.test(normalizar(frase));
+const esTerminarPedido = (frase) => /(listo|eso es todo|es todo|siguiente|ya esta|ya|terminado|terminamos|nada mas|no mas)/.test(normalizar(frase));
+const esMas = (frase) => /(si|otro|mas|agrega|dame|quiero|tambien)/.test(normalizar(frase));
 const limpiarNombre = (n) => n.replace(/[^\x00-\x7F]/g, '').trim();
 
 // ============================================================
 // HOOK
 // ============================================================
-export function useVoiceAssistant({
-    activo,
-    onActivar,
-    onDesactivar,
-    orderForm
-}) {
+export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }) {
     const [estado, setEstado] = useState('IDLE');
     const [modoVoz, setModoVoz] = useState(false);
     const [voces, setVoces] = useState([]);
@@ -134,6 +101,8 @@ export function useVoiceAssistant({
     const activoRef = useRef(activo);
     const ultimoFinHablaRef = useRef(0);
     const manejarFraseRef = useRef(null);
+    const pasosRef = useRef({});
+    const iniciadoRef = useRef(false);
 
     useEffect(() => { estadoRef.current = estado; }, [estado]);
     useEffect(() => { modoVozRef.current = modoVoz; }, [modoVoz]);
@@ -143,7 +112,34 @@ export function useVoiceAssistant({
     useEffect(() => { activoRef.current = activo; }, [activo]);
 
     // ----------------------------------------------------------
-    // INICIALIZACIÓN DE RECONOCIMIENTO Y VOCES
+    // ARRANQUE SEGURO DEL RECONOCIMIENTO
+    // ----------------------------------------------------------
+    const iniciarEscuchaSegura = useCallback((delay = 0) => {
+        const ejecutar = () => {
+            if (!modoVozRef.current || hablandoRef.current) return;
+            const rec = recognitionRef.current;
+            if (!rec) return;
+            if (iniciadoRef.current) return;
+            try {
+                rec.start();
+                iniciadoRef.current = true;
+                console.log('[VOZ] start() OK');
+            } catch (err) {
+                // InvalidStateError suele significar que ya está corriendo
+                if (err && err.name === 'InvalidStateError') {
+                    iniciadoRef.current = true;
+                    console.log('[VOZ] ya estaba iniciado');
+                } else {
+                    console.warn('[VOZ] start() falló:', err);
+                }
+            }
+        };
+        if (delay > 0) setTimeout(ejecutar, delay);
+        else ejecutar();
+    }, []);
+
+    // ----------------------------------------------------------
+    // INICIALIZACIÓN DEL RECONOCIMIENTO Y VOCES
     // ----------------------------------------------------------
     useEffect(() => {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -152,33 +148,51 @@ export function useVoiceAssistant({
         if (SR) {
             const rec = new SR();
             rec.lang = 'es-GT';
-            rec.continuous = false;          // CLAVE: como Inventaria2, una frase por vez
+            rec.continuous = false;
             rec.interimResults = false;
             rec.maxAlternatives = 1;
 
-            rec.onresult = (e) => {
-                if (hablandoRef.current) return;
-                // Gracia post-habla para evitar eco residual del TTS
-                if (Date.now() - ultimoFinHablaRef.current < GRACIA_POST_HABLA_MS) return;
+            rec.onstart = () => {
+                iniciadoRef.current = true;
+                console.log('[VOZ] onstart');
+            };
 
+            rec.onresult = (e) => {
+                console.log('[VOZ] onresult');
+                if (hablandoRef.current) return;
+                if (Date.now() - ultimoFinHablaRef.current < GRACIA_POST_HABLA_MS) return;
                 const ultimo = e.results[e.results.length - 1];
                 const frase = (ultimo[0].transcript || '').trim();
+                console.log('[VOZ] frase:', frase);
                 if (frase && manejarFraseRef.current) manejarFraseRef.current(frase);
             };
 
             rec.onerror = (e) => {
+                console.warn('[VOZ] error:', e.error);
+                iniciadoRef.current = false;
+
                 if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-                    console.warn('Permiso de micrófono denegado');
                     setModoVoz(false);
                     modoVozRef.current = false;
                     onDesactivar?.();
+                    return;
                 }
-                // 'no-speech' y 'aborted' son normales: no hacemos nada.
+                if (e.error === 'language-not-supported') {
+                    rec.lang = 'es-MX';
+                    iniciarEscuchaSegura(300);
+                    return;
+                }
+                // Errores transitorios (no-speech, aborted, network): reintentar
+                if (modoVozRef.current && !hablandoRef.current) {
+                    iniciarEscuchaSegura(300);
+                }
             };
 
             rec.onend = () => {
+                iniciadoRef.current = false;
+                console.log('[VOZ] onend');
                 if (modoVozRef.current && !hablandoRef.current) {
-                    try { rec.start(); } catch (_) {}
+                    iniciarEscuchaSegura(150);
                 }
             };
 
@@ -201,16 +215,21 @@ export function useVoiceAssistant({
 
         return () => {
             if (recognitionRef.current) {
-                try { recognitionRef.current.onend = null; recognitionRef.current.abort(); } catch (_) {}
+                try {
+                    recognitionRef.current.onend = null;
+                    recognitionRef.current.onerror = null;
+                    recognitionRef.current.onresult = null;
+                    recognitionRef.current.abort();
+                } catch (_) {}
             }
             if (timeoutHablandoRef.current) clearTimeout(timeoutHablandoRef.current);
             if (timeoutNotaRef.current) clearTimeout(timeoutNotaRef.current);
             if (timeoutSpeakRef.current) clearTimeout(timeoutSpeakRef.current);
         };
-    }, []);
+    }, [iniciarEscuchaSegura, onDesactivar]);
 
     // ----------------------------------------------------------
-    // HABLAR (con protección anti-eco)
+    // HABLAR (anti-eco)
     // ----------------------------------------------------------
     const hablar = useCallback((mensaje, opciones = {}) => {
         if (!window.speechSynthesis) return;
@@ -219,9 +238,10 @@ export function useVoiceAssistant({
 
         hablandoRef.current = true;
 
-        // Apagar micrófono de inmediato con abort()
-        if (recognitionRef.current) {
+        // Solo abortamos si ya había un reconocimiento activo
+        if (recognitionRef.current && modoVozRef.current) {
             try { recognitionRef.current.abort(); } catch (_) {}
+            iniciadoRef.current = false;
         }
 
         const utter = new SpeechSynthesisUtterance(mensaje);
@@ -251,18 +271,17 @@ export function useVoiceAssistant({
                 timeoutHablandoRef.current = null;
             }
             hablandoRef.current = false;
-            if (modoVozRef.current && recognitionRef.current) {
-                try { recognitionRef.current.start(); } catch (_) {}
+            // Reanudar escucha solo si seguimos en modo voz
+            if (modoVozRef.current) {
+                iniciarEscuchaSegura(200);
             }
             opciones.onEnd?.();
         };
 
         utter.onend = finalizar;
         utter.onerror = finalizar;
-
         timeoutHablandoRef.current = setTimeout(finalizar, TIMEOUT_HABLANDO_MS);
 
-        // Pequeño retardo para que el micrófono termine de apagarse
         timeoutSpeakRef.current = setTimeout(() => {
             try {
                 window.speechSynthesis.cancel();
@@ -271,26 +290,24 @@ export function useVoiceAssistant({
                 finalizar();
             }
         }, RETARDO_SPEAK_MS);
-    }, []);
+    }, [iniciarEscuchaSegura]);
 
     const setEstadoSeguro = (nuevo) => {
         estadoRef.current = nuevo;
         setEstado(nuevo);
     };
 
-    const pasos = useRef({});
-
     const apagar = useCallback(() => {
         setModoVoz(false);
         modoVozRef.current = false;
         setEstadoSeguro('IDLE');
+        iniciadoRef.current = false;
         if (timeoutHablandoRef.current) { clearTimeout(timeoutHablandoRef.current); timeoutHablandoRef.current = null; }
         if (timeoutNotaRef.current) { clearTimeout(timeoutNotaRef.current); timeoutNotaRef.current = null; }
         if (timeoutSpeakRef.current) { clearTimeout(timeoutSpeakRef.current); timeoutSpeakRef.current = null; }
         hablandoRef.current = false;
         if (recognitionRef.current) {
             try { recognitionRef.current.abort(); } catch (_) {}
-            recognitionRef.current.continuous = false;
         }
         if (window.speechSynthesis) window.speechSynthesis.cancel();
         onDesactivar?.();
@@ -299,59 +316,57 @@ export function useVoiceAssistant({
     // ----------------------------------------------------------
     // PASOS DEL FLUJO
     // ----------------------------------------------------------
-    pasos.current.pedirCliente = () => {
+    pasosRef.current.pedirCliente = () => {
         setEstadoSeguro('PEDIR_CLIENTE');
         hablar('¿A nombre de quién es el pedido?');
     };
 
-    pasos.current.pedirProductos = () => {
+    pasosRef.current.pedirProductos = () => {
         setEstadoSeguro('PEDIR_PRODUCTOS');
         hablar('Escucho su pedido. Cuando quiera, diga listo para continuar.');
     };
 
-    pasos.current.preguntarMas = () => {
+    pasosRef.current.preguntarMas = () => {
         setEstadoSeguro('PREGUNTAR_MAS');
         hablar('¿Algo más?');
     };
 
-    pasos.current.preguntarAnticipo = () => {
+    pasosRef.current.preguntarAnticipo = () => {
         setEstadoSeguro('PREGUNTAR_ANTICIPO');
         hablar('¿Hay anticipo?');
     };
 
-    pasos.current.preguntarMontoAnticipo = () => {
+    pasosRef.current.preguntarMontoAnticipo = () => {
         setEstadoSeguro('PREGUNTAR_MONTO_ANTICIPO');
         hablar('¿Cuánto es el anticipo?');
     };
 
-    pasos.current.preguntarPagado = () => {
+    pasosRef.current.preguntarPagado = () => {
         setEstadoSeguro('PREGUNTAR_PAGADO');
         hablar('¿Ya está pagado?');
     };
 
-    pasos.current.preguntarNota = () => {
+    pasosRef.current.preguntarNota = () => {
         setEstadoSeguro('PREGUNTAR_NOTA');
         hablar('¿Alguna nota?');
     };
 
-    pasos.current.dictarNota = () => {
+    pasosRef.current.dictarNota = () => {
         setEstadoSeguro('DICTAR_NOTA');
         hablar('Escucho la nota.');
-
         if (timeoutNotaRef.current) clearTimeout(timeoutNotaRef.current);
         timeoutNotaRef.current = setTimeout(() => {
             if (estadoRef.current === 'DICTAR_NOTA') {
                 orderFormRef.current.setNota('');
                 hablar('No escuché la nota. Sin nota.');
-                pasos.current.resumenFinal();
+                pasosRef.current.resumenFinal();
             }
         }, TIMEOUT_NOTA_MS);
     };
 
-    pasos.current.resumenFinal = () => {
+    pasosRef.current.resumenFinal = () => {
         setEstadoSeguro('RESUMEN_FINAL');
         if (timeoutNotaRef.current) { clearTimeout(timeoutNotaRef.current); timeoutNotaRef.current = null; }
-
         const of = orderFormRef.current;
         const items = of.itemsForm.filter(it => it.cantidad > 0);
         const productosTxt = items.map(it => `${it.cantidad} ${limpiarNombre(it.nombre)}`).join(', ');
@@ -359,7 +374,6 @@ export function useVoiceAssistant({
             of.metodoPago === 'pagado' ? 'pagado' :
             of.metodoPago === 'anticipo' ? `anticipo de ${of.montoAnticipo} quetzales` :
             'deuda';
-
         hablar(
             `Resumen del pedido. Cliente: ${of.cliente}. Productos: ${productosTxt}. ` +
             `Total: ${of.totalCuenta} quetzales. Método: ${metodoTxt}. ` +
@@ -367,30 +381,26 @@ export function useVoiceAssistant({
         );
     };
 
-    pasos.current.generarOrden = async () => {
+    pasosRef.current.generarOrden = async () => {
         setEstadoSeguro('GENERAR_ORDEN');
         const of = orderFormRef.current;
         const items = of.itemsForm.filter(it => it.cantidad > 0);
-
         if (!of.cliente) {
             hablar('Falta el nombre del cliente.');
-            return pasos.current.pedirCliente();
+            return pasosRef.current.pedirCliente();
         }
         if (items.length === 0) {
             hablar('No hay productos en el pedido.');
-            return pasos.current.pedirProductos();
+            return pasosRef.current.pedirProductos();
         }
-
         try {
             await of.crearPedido();
             hablar('Pedido creado.');
-            setTimeout(() => {
-                apagar();
-            }, 800);
+            setTimeout(() => apagar(), 800);
         } catch (err) {
             if (err.message === 'FALTA_ANTICIPO') {
                 hablar('Falta el monto del anticipo.');
-                return pasos.current.preguntarMontoAnticipo();
+                return pasosRef.current.preguntarMontoAnticipo();
             }
             hablar('No se pudo crear el pedido.');
             console.error(err);
@@ -423,12 +433,8 @@ export function useVoiceAssistant({
         }
 
         if (est === 'RESUMEN_FINAL') {
-            if (/generar orden|generar la orden|confirmar|crear pedido/.test(frase)) {
-                return pasos.current.generarOrden();
-            }
-            if (/resumen/.test(frase)) {
-                return pasos.current.resumenFinal();
-            }
+            if (/generar orden|generar la orden|confirmar|crear pedido/.test(frase)) return pasosRef.current.generarOrden();
+            if (/resumen/.test(frase)) return pasosRef.current.resumenFinal();
             hablar('Diga generar orden para confirmar, o resumen para escucharlo de nuevo.');
             return;
         }
@@ -437,7 +443,7 @@ export function useVoiceAssistant({
             if (frase.length > 0) {
                 of.setCliente(fraseOriginal.trim());
                 hablar(`Perfecto, ${fraseOriginal.trim()}.`);
-                return pasos.current.pedirProductos();
+                return pasosRef.current.pedirProductos();
             }
             hablar('No escuché el nombre. ¿A nombre de quién es el pedido?');
             return;
@@ -449,36 +455,27 @@ export function useVoiceAssistant({
                     hablar('Aún no hay productos. Diga los productos del pedido.');
                     return;
                 }
-                return pasos.current.preguntarAnticipo();
+                return pasosRef.current.preguntarAnticipo();
             }
-
             const encontrados = extraerProductos(fraseOriginal);
             if (encontrados.length === 0) {
                 hablar('No tengo eso en el menú. Los productos son pirujitos, pirujos grande, pastelitos, dulce, torta y lagarto.');
                 return;
             }
-
             const nuevos = of.itemsForm.map(it => {
                 const match = encontrados.find(e => e.menu === it.nombre);
                 if (match) return { ...it, cantidad: (it.cantidad || 0) + match.cant };
                 return it;
             });
             of.setItemsForm(nuevos);
-
-            const confirmacion = encontrados
-                .map(e => `${e.cant} ${limpiarNombre(e.menu)}`)
-                .join(' y ');
+            const confirmacion = encontrados.map(e => `${e.cant} ${limpiarNombre(e.menu)}`).join(' y ');
             hablar(`Agregado: ${confirmacion}.`);
-            return pasos.current.preguntarMas();
+            return pasosRef.current.preguntarMas();
         }
 
         if (est === 'PREGUNTAR_MAS') {
-            if (esTerminarPedido(frase) || esNegativo(frase)) {
-                return pasos.current.preguntarAnticipo();
-            }
-            if (esAfirmativo(frase) || esMas(frase)) {
-                return pasos.current.pedirProductos();
-            }
+            if (esTerminarPedido(frase) || esNegativo(frase)) return pasosRef.current.preguntarAnticipo();
+            if (esAfirmativo(frase) || esMas(frase)) return pasosRef.current.pedirProductos();
             const encontrados = extraerProductos(fraseOriginal);
             if (encontrados.length > 0) {
                 const nuevos = of.itemsForm.map(it => {
@@ -487,19 +484,17 @@ export function useVoiceAssistant({
                     return it;
                 });
                 of.setItemsForm(nuevos);
-                const confirmacion = encontrados
-                    .map(e => `${e.cant} ${limpiarNombre(e.menu)}`)
-                    .join(' y ');
+                const confirmacion = encontrados.map(e => `${e.cant} ${limpiarNombre(e.menu)}`).join(' y ');
                 hablar(`Agregado: ${confirmacion}.`);
-                return pasos.current.preguntarMas();
+                return pasosRef.current.preguntarMas();
             }
             hablar('¿Algo más?');
             return;
         }
 
         if (est === 'PREGUNTAR_ANTICIPO') {
-            if (esAfirmativo(frase)) return pasos.current.preguntarMontoAnticipo();
-            if (esNegativo(frase)) return pasos.current.preguntarPagado();
+            if (esAfirmativo(frase)) return pasosRef.current.preguntarMontoAnticipo();
+            if (esNegativo(frase)) return pasosRef.current.preguntarPagado();
             hablar('¿Hay anticipo? Responda sí o no.');
             return;
         }
@@ -513,49 +508,44 @@ export function useVoiceAssistant({
             of.setMontoAnticipo(String(monto));
             of.setMetodoPago('anticipo');
             hablar(`Anticipo de ${monto} quetzales registrado.`);
-            return pasos.current.preguntarPagado();
+            return pasosRef.current.preguntarPagado();
         }
 
         if (est === 'PREGUNTAR_PAGADO') {
             if (esAfirmativo(frase)) {
                 of.setMetodoPago('pagado');
                 hablar('Marcado como pagado.');
-                return pasos.current.preguntarNota();
+                return pasosRef.current.preguntarNota();
             }
             if (esNegativo(frase)) {
-                if (of.metodoPago !== 'anticipo') {
-                    of.setMetodoPago('pendiente');
-                }
+                if (of.metodoPago !== 'anticipo') of.setMetodoPago('pendiente');
                 hablar('Entendido.');
-                return pasos.current.preguntarNota();
+                return pasosRef.current.preguntarNota();
             }
             hablar('¿Ya está pagado? Responda sí o no.');
             return;
         }
 
         if (est === 'PREGUNTAR_NOTA') {
-            if (esAfirmativo(frase)) return pasos.current.dictarNota();
+            if (esAfirmativo(frase)) return pasosRef.current.dictarNota();
             if (esNegativo(frase)) {
                 of.setNota('');
-                return pasos.current.resumenFinal();
+                return pasosRef.current.resumenFinal();
             }
             hablar('¿Alguna nota? Responda sí o no.');
             return;
         }
 
         if (est === 'DICTAR_NOTA') {
-            if (timeoutNotaRef.current) {
-                clearTimeout(timeoutNotaRef.current);
-                timeoutNotaRef.current = null;
-            }
+            if (timeoutNotaRef.current) { clearTimeout(timeoutNotaRef.current); timeoutNotaRef.current = null; }
             if (esNegativo(frase) || /sin nota|ninguna/.test(frase)) {
                 of.setNota('');
                 hablar('Sin nota.');
-                return pasos.current.resumenFinal();
+                return pasosRef.current.resumenFinal();
             }
             of.setNota(fraseOriginal.trim());
             hablar('Nota registrada.');
-            return pasos.current.resumenFinal();
+            return pasosRef.current.resumenFinal();
         }
     };
 
@@ -565,20 +555,25 @@ export function useVoiceAssistant({
     // ACTIVAR / APAGAR
     // ----------------------------------------------------------
     const activar = useCallback(() => {
-        if (!soportado) return;
+        if (!soportado) {
+            console.warn('[VOZ] no soportado');
+            return;
+        }
         if (modoVozRef.current) return;
         setModoVoz(true);
         modoVozRef.current = true;
         setEstadoSeguro('PEDIR_CLIENTE');
-        try { recognitionRef.current.start(); } catch (_) {}
+
+        // Saludo forzado; al terminar, recién arrancamos el micrófono.
         hablar('Hola. Soy tu asistente de pedidos.', {
             forzar: true,
             onEnd: () => {
-                setTimeout(() => pasos.current.pedirCliente(), 100);
+                iniciarEscuchaSegura(200);
+                setTimeout(() => pasosRef.current.pedirCliente(), 100);
             }
         });
         onActivar?.();
-    }, [soportado, hablar, onActivar]);
+    }, [soportado, hablar, iniciarEscuchaSegura, onActivar]);
 
     const toggle = useCallback(() => {
         if (modoVozRef.current) apagar();
