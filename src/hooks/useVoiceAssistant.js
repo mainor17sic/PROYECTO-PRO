@@ -16,6 +16,7 @@ const TIMEOUT_HABLANDO_MS = 4000;
 const TIMEOUT_NOTA_MS = 8000;
 const RETARDO_SPEAK_MS = 150;
 const GRACIA_POST_HABLA_MS = 400;
+const PAUSA_TRAS_ABORT_MS = 80;    // ← NUEVO: margen tras abortar antes de hablar
 
 // ============================================================
 // UTILIDADES
@@ -57,7 +58,6 @@ const extraerProductos = (frase) => {
         }
     }
     candidatos.sort((a, b) => a.idx - b.idx);
-
     const resultados = [];
     for (const c of candidatos) {
         const antes = norm.slice(0, c.idx).split(/\s+/).filter(Boolean);
@@ -90,6 +90,7 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
 
     const recognitionRef = useRef(null);
     const hablandoRef = useRef(false);
+    const micActivoRef = useRef(false);                  // ← NUEVO: refleja si el mic está prendido
     const timeoutHablandoRef = useRef(null);
     const timeoutNotaRef = useRef(null);
     const timeoutSpeakRef = useRef(null);
@@ -98,37 +99,43 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
     const orderFormRef = useRef(orderForm);
     const vozSeleccionadaRef = useRef('default');
     const vocesRef = useRef([]);
-    const activoRef = useRef(activo);
     const ultimoFinHablaRef = useRef(0);
     const manejarFraseRef = useRef(null);
     const pasosRef = useRef({});
-    const iniciadoRef = useRef(false);
 
     useEffect(() => { estadoRef.current = estado; }, [estado]);
     useEffect(() => { modoVozRef.current = modoVoz; }, [modoVoz]);
     useEffect(() => { orderFormRef.current = orderForm; }, [orderForm]);
     useEffect(() => { vozSeleccionadaRef.current = vozSeleccionada; }, [vozSeleccionada]);
     useEffect(() => { vocesRef.current = voces; }, [voces]);
-    useEffect(() => { activoRef.current = activo; }, [activo]);
 
     // ----------------------------------------------------------
-    // ARRANQUE SEGURO DEL RECONOCIMIENTO
+    // CONTROL DEL MICRÓFONO
     // ----------------------------------------------------------
+
+    // Apaga el micrófono de forma dura
+    const detenerEscucha = useCallback(() => {
+        const rec = recognitionRef.current;
+        if (!rec) return;
+        try { rec.abort(); } catch (_) {}
+        micActivoRef.current = false;
+    }, []);
+
+    // Enciende el micrófono (solo si seguimos en modo voz y nadie está hablando)
     const iniciarEscuchaSegura = useCallback((delay = 0) => {
         const ejecutar = () => {
-            if (!modoVozRef.current || hablandoRef.current) return;
+            if (!modoVozRef.current) return;
+            if (hablandoRef.current) return;
+            if (micActivoRef.current) return;         // ← ya está prendido, no hacer nada
             const rec = recognitionRef.current;
             if (!rec) return;
-            if (iniciadoRef.current) return;
             try {
                 rec.start();
-                iniciadoRef.current = true;
-                console.log('[VOZ] start() OK');
+                micActivoRef.current = true;
+                console.log('[VOZ] mic ON');
             } catch (err) {
-                // InvalidStateError suele significar que ya está corriendo
                 if (err && err.name === 'InvalidStateError') {
-                    iniciadoRef.current = true;
-                    console.log('[VOZ] ya estaba iniciado');
+                    micActivoRef.current = true;
                 } else {
                     console.warn('[VOZ] start() falló:', err);
                 }
@@ -139,7 +146,7 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
     }, []);
 
     // ----------------------------------------------------------
-    // INICIALIZACIÓN DEL RECONOCIMIENTO Y VOCES
+    // INICIALIZACIÓN
     // ----------------------------------------------------------
     useEffect(() => {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -153,12 +160,11 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
             rec.maxAlternatives = 1;
 
             rec.onstart = () => {
-                iniciadoRef.current = true;
+                micActivoRef.current = true;
                 console.log('[VOZ] onstart');
             };
 
             rec.onresult = (e) => {
-                console.log('[VOZ] onresult');
                 if (hablandoRef.current) return;
                 if (Date.now() - ultimoFinHablaRef.current < GRACIA_POST_HABLA_MS) return;
                 const ultimo = e.results[e.results.length - 1];
@@ -168,8 +174,8 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
             };
 
             rec.onerror = (e) => {
+                micActivoRef.current = false;
                 console.warn('[VOZ] error:', e.error);
-                iniciadoRef.current = false;
 
                 if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
                     setModoVoz(false);
@@ -182,15 +188,15 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
                     iniciarEscuchaSegura(300);
                     return;
                 }
-                // Errores transitorios (no-speech, aborted, network): reintentar
                 if (modoVozRef.current && !hablandoRef.current) {
                     iniciarEscuchaSegura(300);
                 }
             };
 
             rec.onend = () => {
-                iniciadoRef.current = false;
+                micActivoRef.current = false;
                 console.log('[VOZ] onend');
+                // Solo reanudamos si seguimos en modo voz y no estamos hablando
                 if (modoVozRef.current && !hablandoRef.current) {
                     iniciarEscuchaSegura(150);
                 }
@@ -229,7 +235,7 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
     }, [iniciarEscuchaSegura, onDesactivar]);
 
     // ----------------------------------------------------------
-    // HABLAR (anti-eco)
+    // HABLAR (apaga mic antes, lo reanuda solo al terminar)
     // ----------------------------------------------------------
     const hablar = useCallback((mensaje, opciones = {}) => {
         if (!window.speechSynthesis) return;
@@ -238,11 +244,8 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
 
         hablandoRef.current = true;
 
-        // Solo abortamos si ya había un reconocimiento activo
-        if (recognitionRef.current && modoVozRef.current) {
-            try { recognitionRef.current.abort(); } catch (_) {}
-            iniciadoRef.current = false;
-        }
+        // 1) Apagar micrófono de forma dura
+        detenerEscucha();
 
         const utter = new SpeechSynthesisUtterance(mensaje);
         utter.lang = 'es-GT';
@@ -271,9 +274,9 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
                 timeoutHablandoRef.current = null;
             }
             hablandoRef.current = false;
-            // Reanudar escucha solo si seguimos en modo voz
+            // 2) Reactivar micrófono SOLO cuando terminó de hablar
             if (modoVozRef.current) {
-                iniciarEscuchaSegura(200);
+                iniciarEscuchaSegura(150);
             }
             opciones.onEnd?.();
         };
@@ -282,6 +285,7 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
         utter.onerror = finalizar;
         timeoutHablandoRef.current = setTimeout(finalizar, TIMEOUT_HABLANDO_MS);
 
+        // 3) Esperar a que el abort se propague antes de emitir sonido
         timeoutSpeakRef.current = setTimeout(() => {
             try {
                 window.speechSynthesis.cancel();
@@ -289,8 +293,8 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
             } catch (_) {
                 finalizar();
             }
-        }, RETARDO_SPEAK_MS);
-    }, [iniciarEscuchaSegura]);
+        }, PAUSA_TRAS_ABORT_MS);
+    }, [detenerEscucha, iniciarEscuchaSegura]);
 
     const setEstadoSeguro = (nuevo) => {
         estadoRef.current = nuevo;
@@ -301,56 +305,46 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
         setModoVoz(false);
         modoVozRef.current = false;
         setEstadoSeguro('IDLE');
-        iniciadoRef.current = false;
+        detenerEscucha();
         if (timeoutHablandoRef.current) { clearTimeout(timeoutHablandoRef.current); timeoutHablandoRef.current = null; }
         if (timeoutNotaRef.current) { clearTimeout(timeoutNotaRef.current); timeoutNotaRef.current = null; }
         if (timeoutSpeakRef.current) { clearTimeout(timeoutSpeakRef.current); timeoutSpeakRef.current = null; }
         hablandoRef.current = false;
-        if (recognitionRef.current) {
-            try { recognitionRef.current.abort(); } catch (_) {}
-        }
         if (window.speechSynthesis) window.speechSynthesis.cancel();
         onDesactivar?.();
-    }, [onDesactivar]);
+    }, [onDesactivar, detenerEscucha]);
 
     // ----------------------------------------------------------
-    // PASOS DEL FLUJO
+    // PASOS
     // ----------------------------------------------------------
     pasosRef.current.pedirCliente = () => {
         setEstadoSeguro('PEDIR_CLIENTE');
         hablar('¿A nombre de quién es el pedido?');
     };
-
     pasosRef.current.pedirProductos = () => {
         setEstadoSeguro('PEDIR_PRODUCTOS');
         hablar('Escucho su pedido. Cuando quiera, diga listo para continuar.');
     };
-
     pasosRef.current.preguntarMas = () => {
         setEstadoSeguro('PREGUNTAR_MAS');
         hablar('¿Algo más?');
     };
-
     pasosRef.current.preguntarAnticipo = () => {
         setEstadoSeguro('PREGUNTAR_ANTICIPO');
         hablar('¿Hay anticipo?');
     };
-
     pasosRef.current.preguntarMontoAnticipo = () => {
         setEstadoSeguro('PREGUNTAR_MONTO_ANTICIPO');
         hablar('¿Cuánto es el anticipo?');
     };
-
     pasosRef.current.preguntarPagado = () => {
         setEstadoSeguro('PREGUNTAR_PAGADO');
         hablar('¿Ya está pagado?');
     };
-
     pasosRef.current.preguntarNota = () => {
         setEstadoSeguro('PREGUNTAR_NOTA');
         hablar('¿Alguna nota?');
     };
-
     pasosRef.current.dictarNota = () => {
         setEstadoSeguro('DICTAR_NOTA');
         hablar('Escucho la nota.');
@@ -363,7 +357,6 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
             }
         }, TIMEOUT_NOTA_MS);
     };
-
     pasosRef.current.resumenFinal = () => {
         setEstadoSeguro('RESUMEN_FINAL');
         if (timeoutNotaRef.current) { clearTimeout(timeoutNotaRef.current); timeoutNotaRef.current = null; }
@@ -377,10 +370,9 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
         hablar(
             `Resumen del pedido. Cliente: ${of.cliente}. Productos: ${productosTxt}. ` +
             `Total: ${of.totalCuenta} quetzales. Método: ${metodoTxt}. ` +
-            `estado por confirmar.`
+            `Diga generar orden para confirmar.`
         );
     };
-
     pasosRef.current.generarOrden = async () => {
         setEstadoSeguro('GENERAR_ORDEN');
         const of = orderFormRef.current;
@@ -420,7 +412,7 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
     };
 
     // ----------------------------------------------------------
-    // MANEJO DE FRASES POR ESTADO
+    // MANEJO DE FRASES
     // ----------------------------------------------------------
     const manejarFrase = async (fraseOriginal) => {
         const frase = normalizar(fraseOriginal);
@@ -555,16 +547,12 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
     // ACTIVAR / APAGAR
     // ----------------------------------------------------------
     const activar = useCallback(() => {
-        if (!soportado) {
-            console.warn('[VOZ] no soportado');
-            return;
-        }
+        if (!soportado) return;
         if (modoVozRef.current) return;
         setModoVoz(true);
         modoVozRef.current = true;
         setEstadoSeguro('PEDIR_CLIENTE');
 
-        // Saludo forzado; al terminar, recién arrancamos el micrófono.
         hablar('Hola. Soy tu asistente de pedidos.', {
             forzar: true,
             onEnd: () => {
