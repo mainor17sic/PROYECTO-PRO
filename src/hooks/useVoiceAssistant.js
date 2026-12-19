@@ -23,6 +23,8 @@ const ALIAS_PRODUCTOS = [
 
 const TIMEOUT_HABLANDO_MS = 4000;
 const TIMEOUT_NOTA_MS = 8000;
+const RETARDO_SPEAK_MS = 150;
+const GRACIA_POST_HABLA_MS = 400;
 
 // ============================================================
 // UTILIDADES
@@ -123,12 +125,15 @@ export function useVoiceAssistant({
     const hablandoRef = useRef(false);
     const timeoutHablandoRef = useRef(null);
     const timeoutNotaRef = useRef(null);
+    const timeoutSpeakRef = useRef(null);
     const estadoRef = useRef('IDLE');
     const modoVozRef = useRef(false);
     const orderFormRef = useRef(orderForm);
     const vozSeleccionadaRef = useRef('default');
     const vocesRef = useRef([]);
     const activoRef = useRef(activo);
+    const ultimoFinHablaRef = useRef(0);
+    const manejarFraseRef = useRef(null);
 
     useEffect(() => { estadoRef.current = estado; }, [estado]);
     useEffect(() => { modoVozRef.current = modoVoz; }, [modoVoz]);
@@ -137,6 +142,9 @@ export function useVoiceAssistant({
     useEffect(() => { vocesRef.current = voces; }, [voces]);
     useEffect(() => { activoRef.current = activo; }, [activo]);
 
+    // ----------------------------------------------------------
+    // INICIALIZACIÓN DE RECONOCIMIENTO Y VOCES
+    // ----------------------------------------------------------
     useEffect(() => {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
         setSoportado(!!SR && !!window.speechSynthesis);
@@ -144,12 +152,15 @@ export function useVoiceAssistant({
         if (SR) {
             const rec = new SR();
             rec.lang = 'es-GT';
-            rec.continuous = true;
+            rec.continuous = false;          // CLAVE: como Inventaria2, una frase por vez
             rec.interimResults = false;
             rec.maxAlternatives = 1;
 
             rec.onresult = (e) => {
                 if (hablandoRef.current) return;
+                // Gracia post-habla para evitar eco residual del TTS
+                if (Date.now() - ultimoFinHablaRef.current < GRACIA_POST_HABLA_MS) return;
+
                 const ultimo = e.results[e.results.length - 1];
                 const frase = (ultimo[0].transcript || '').trim();
                 if (frase && manejarFraseRef.current) manejarFraseRef.current(frase);
@@ -162,6 +173,7 @@ export function useVoiceAssistant({
                     modoVozRef.current = false;
                     onDesactivar?.();
                 }
+                // 'no-speech' y 'aborted' son normales: no hacemos nada.
             };
 
             rec.onend = () => {
@@ -189,13 +201,17 @@ export function useVoiceAssistant({
 
         return () => {
             if (recognitionRef.current) {
-                try { recognitionRef.current.onend = null; recognitionRef.current.stop(); } catch (_) {}
+                try { recognitionRef.current.onend = null; recognitionRef.current.abort(); } catch (_) {}
             }
             if (timeoutHablandoRef.current) clearTimeout(timeoutHablandoRef.current);
             if (timeoutNotaRef.current) clearTimeout(timeoutNotaRef.current);
+            if (timeoutSpeakRef.current) clearTimeout(timeoutSpeakRef.current);
         };
     }, []);
 
+    // ----------------------------------------------------------
+    // HABLAR (con protección anti-eco)
+    // ----------------------------------------------------------
     const hablar = useCallback((mensaje, opciones = {}) => {
         if (!window.speechSynthesis) return;
         if (!modoVozRef.current && !opciones.forzar) return;
@@ -203,8 +219,9 @@ export function useVoiceAssistant({
 
         hablandoRef.current = true;
 
+        // Apagar micrófono de inmediato con abort()
         if (recognitionRef.current) {
-            try { recognitionRef.current.stop(); } catch (_) {}
+            try { recognitionRef.current.abort(); } catch (_) {}
         }
 
         const utter = new SpeechSynthesisUtterance(mensaje);
@@ -228,6 +245,7 @@ export function useVoiceAssistant({
         const finalizar = () => {
             if (finalizado) return;
             finalizado = true;
+            ultimoFinHablaRef.current = Date.now();
             if (timeoutHablandoRef.current) {
                 clearTimeout(timeoutHablandoRef.current);
                 timeoutHablandoRef.current = null;
@@ -244,12 +262,15 @@ export function useVoiceAssistant({
 
         timeoutHablandoRef.current = setTimeout(finalizar, TIMEOUT_HABLANDO_MS);
 
-        try {
-            window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(utter);
-        } catch (_) {
-            finalizar();
-        }
+        // Pequeño retardo para que el micrófono termine de apagarse
+        timeoutSpeakRef.current = setTimeout(() => {
+            try {
+                window.speechSynthesis.cancel();
+                window.speechSynthesis.speak(utter);
+            } catch (_) {
+                finalizar();
+            }
+        }, RETARDO_SPEAK_MS);
     }, []);
 
     const setEstadoSeguro = (nuevo) => {
@@ -265,15 +286,19 @@ export function useVoiceAssistant({
         setEstadoSeguro('IDLE');
         if (timeoutHablandoRef.current) { clearTimeout(timeoutHablandoRef.current); timeoutHablandoRef.current = null; }
         if (timeoutNotaRef.current) { clearTimeout(timeoutNotaRef.current); timeoutNotaRef.current = null; }
+        if (timeoutSpeakRef.current) { clearTimeout(timeoutSpeakRef.current); timeoutSpeakRef.current = null; }
         hablandoRef.current = false;
         if (recognitionRef.current) {
-            try { recognitionRef.current.stop(); } catch (_) {}
-            recognitionRef.current.continuous = true;
+            try { recognitionRef.current.abort(); } catch (_) {}
+            recognitionRef.current.continuous = false;
         }
         if (window.speechSynthesis) window.speechSynthesis.cancel();
         onDesactivar?.();
     }, [onDesactivar]);
 
+    // ----------------------------------------------------------
+    // PASOS DEL FLUJO
+    // ----------------------------------------------------------
     pasos.current.pedirCliente = () => {
         setEstadoSeguro('PEDIR_CLIENTE');
         hablar('¿A nombre de quién es el pedido?');
@@ -313,10 +338,6 @@ export function useVoiceAssistant({
         setEstadoSeguro('DICTAR_NOTA');
         hablar('Escucho la nota.');
 
-        if (recognitionRef.current) {
-            recognitionRef.current.continuous = false;
-        }
-
         if (timeoutNotaRef.current) clearTimeout(timeoutNotaRef.current);
         timeoutNotaRef.current = setTimeout(() => {
             if (estadoRef.current === 'DICTAR_NOTA') {
@@ -329,7 +350,6 @@ export function useVoiceAssistant({
 
     pasos.current.resumenFinal = () => {
         setEstadoSeguro('RESUMEN_FINAL');
-        if (recognitionRef.current) recognitionRef.current.continuous = true;
         if (timeoutNotaRef.current) { clearTimeout(timeoutNotaRef.current); timeoutNotaRef.current = null; }
 
         const of = orderFormRef.current;
@@ -389,6 +409,9 @@ export function useVoiceAssistant({
         return NaN;
     };
 
+    // ----------------------------------------------------------
+    // MANEJO DE FRASES POR ESTADO
+    // ----------------------------------------------------------
     const manejarFrase = async (fraseOriginal) => {
         const frase = normalizar(fraseOriginal);
         const of = orderFormRef.current;
@@ -536,9 +559,11 @@ export function useVoiceAssistant({
         }
     };
 
-    const manejarFraseRef = useRef(null);
     manejarFraseRef.current = manejarFrase;
 
+    // ----------------------------------------------------------
+    // ACTIVAR / APAGAR
+    // ----------------------------------------------------------
     const activar = useCallback(() => {
         if (!soportado) return;
         if (modoVozRef.current) return;
