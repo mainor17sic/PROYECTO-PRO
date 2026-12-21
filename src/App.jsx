@@ -126,9 +126,9 @@ function App() {
 
     return (
         <OrderFormProvider productos={PRODUCTOS_MENU}>
-            <div className="max-w-md mx-auto min-h-screen pb-32 relative">
+            <div className="max-w-md md:max-w-3xl lg:max-w-5xl mx-auto min-h-screen pb-32 relative">
 
-                <div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-11/12 max-w-sm space-y-2">
+                <div className="fixed top-4 left-1/2 transform -translate-x-1/2 z-50 w-11/12 max-w-sm md:max-w-md space-y-2">
                     {alertasPedidos.map((alerta) => (
                         <div
                             key={alerta.idUnico}
@@ -164,7 +164,7 @@ function App() {
 
                 <Navbar view={view} setView={setView} />
 
-                <div className="pt-24 px-4 view-transition">
+                <div className="pt-24 px-4 md:px-8 view-transition">
                     {view === 'crear' && (
                         <OrderForm
                             productos={PRODUCTOS_MENU}
