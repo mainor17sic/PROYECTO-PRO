@@ -4,8 +4,8 @@ import { useEffect, useRef, useState, useCallback } from 'react';
 // CONFIGURACIÓN
 // ============================================================
 const ALIAS_PRODUCTOS = [
-    { claves: ["pirujito", "pirujitos"], menu: "Pirujitos 🥖" },
-    { claves: ["pirujo", "pirujos", "pirujo grande", "pirujos grandes", "pirujos grande"], menu: "Pirujos Grande 🥖" },
+    { claves: ["pirujito", "pirujitos", "pirujo", "pirujos"], menu: "Pirujo 🥖" },
+    { claves: ["pirujo grande", "pirujos grandes", "pirujos grande"], menu: "Pirujos Grande 🥖" },
     { claves: ["pastelito", "pastelitos"], menu: "Pastelitos 🥯" },
     { claves: ["dulce", "dulces"], menu: "Dulce 🥐" },
     { claves: ["torta", "tortas"], menu: "Torta 🍪" },
