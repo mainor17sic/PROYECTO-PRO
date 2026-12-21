@@ -2,25 +2,18 @@ import React from 'react';
 import { db } from '../services/firebase';
 
 const OrderCard = ({ p, onToggleEstado, onPrint }) => {
-    // Cálculo de valores financieros
     const total = p.total || 0;
     const anticipo = p.anticipoValor || 0;
     const resta = total - anticipo;
 
-    // Cálculo de progreso de despacho
-    const totalProductos = p.items.length;
-    const entregadosCount = p.items.filter(it => it.entregadoIndividual).length;
-
-    // --- NUEVA FUNCIÓN PARA EDITAR ANTICIPO/RESTANTE ---
     const editarAnticipo = () => {
         const pass = prompt("PIN de seguridad para modificar saldos:");
         if (pass === "00") {
             const nuevoAnticipo = prompt("Ingrese el monto TOTAL que el cliente ha entregado (Abono):", anticipo);
-            
+
             if (nuevoAnticipo !== null && !isNaN(nuevoAnticipo)) {
                 const valorNum = parseFloat(nuevoAnticipo);
-                
-                // Determinamos el nuevo estado de pago automáticamente
+
                 let nuevoEstado = 'anticipo';
                 let estaPagado = false;
 
@@ -32,13 +25,12 @@ const OrderCard = ({ p, onToggleEstado, onPrint }) => {
                     estaPagado = false;
                 }
 
-                db.collection("pedidos").doc(p.id).update({ 
+                db.collection("pedidos").doc(p.id).update({
                     anticipoValor: valorNum,
                     estadoPago: nuevoEstado,
                     pagado: estaPagado
                 });
 
-                // Efecto de confeti si se completa el pago al editar
                 if (estaPagado && window.confetti) {
                     window.confetti({ particleCount: 100, spread: 70, origin: { y: 0.8 } });
                 }
@@ -73,8 +65,7 @@ const OrderCard = ({ p, onToggleEstado, onPrint }) => {
 
     return (
         <div className="bg-white rounded-[2.5rem] p-7 shadow-sm border border-slate-100 relative mb-6 view-transition">
-            
-            {/* ENCABEZADO DE FICHA */}
+
             <div className="flex justify-between items-start mb-5">
                 <div className="flex-1">
                     <div className="flex items-center gap-2 mb-2">
@@ -82,7 +73,7 @@ const OrderCard = ({ p, onToggleEstado, onPrint }) => {
                             #{p.correlativo}
                         </span>
                         <span className={`text-[7px] font-black px-2 py-0.5 rounded-full uppercase ${
-                            p.estadoPago === 'pagado' ? 'bg-emerald-100 text-emerald-600' : 
+                            p.estadoPago === 'pagado' ? 'bg-emerald-100 text-emerald-600' :
                             p.estadoPago === 'anticipo' ? 'bg-orange-100 text-orange-600' : 'bg-red-50 text-red-400'
                         }`}>
                             {p.estadoPago === 'pagado' ? 'PAGADO TOTAL' : p.estadoPago === 'anticipo' ? 'CON ANTICIPO' : 'PENDIENTE PAGO'}
@@ -118,40 +109,37 @@ const OrderCard = ({ p, onToggleEstado, onPrint }) => {
                 </div>
             </div>
 
-                            {/* LISTA DE PRODUCTOS MINIMALISTA - CANTIDADES RESALTADAS */}
-<div className="space-y-3 mb-6 bg-slate-50/80 p-5 rounded-[2rem] border border-slate-100">
-    {p.items.map((it, i) => (
-        <div key={i} className="flex justify-between items-center group">
-            <div className="flex items-center gap-4">
-                {/* CANTIDAD GRANDE Y VISIBLE */}
-                <div className="flex flex-col items-center justify-center bg-white border border-blue-100 shadow-sm w-12 h-12 rounded-2xl">
-                    <span className="text-xl font-black text-blue-600 leading-none">
-                        {it.cantidad}
-                    </span>
-                    <span className="text-[7px] font-bold text-blue-300 uppercase tracking-tighter">Cant.</span>
-                </div>
+            <div className="space-y-3 mb-6 bg-slate-50/80 p-5 rounded-[2rem] border border-slate-100">
+                {p.items.map((it, i) => (
+                    <div key={i} className="flex justify-between items-center group">
+                        <div className="flex items-center gap-4">
+                            <div className="flex flex-col items-center justify-center bg-white border border-blue-100 shadow-sm w-12 h-12 rounded-2xl">
+                                <span className="text-xl font-black text-blue-600 leading-none">
+                                    {it.cantidad}
+                                </span>
+                                <span className="text-[7px] font-bold text-blue-300 uppercase tracking-tighter">Cant.</span>
+                            </div>
 
-                <div className="flex flex-col">
-                    <span className="text-[11px] font-black text-slate-700 uppercase tracking-tight">
-                        {it.nombre}
-                    </span>
-                    <span className="text-[9px] font-medium text-slate-400">
-                        Precio unit: Q{it.precio.toFixed(2)}
-                    </span>
-                </div>
+                            <div className="flex flex-col">
+                                <span className="text-[11px] font-black text-slate-700 uppercase tracking-tight">
+                                    {it.nombre}
+                                </span>
+                                <span className="text-[9px] font-medium text-slate-400">
+                                    Precio unit: Q{it.precio.toFixed(2)}
+                                </span>
+                            </div>
+                        </div>
+
+                        <div className="text-right">
+                            <span className="text-[11px] font-black text-slate-800">
+                                Q{(it.cantidad * it.precio).toFixed(2)}
+                            </span>
+                        </div>
+                    </div>
+                ))}
             </div>
 
-            <div className="text-right">
-                <span className="text-[11px] font-black text-slate-800">
-                    Q{(it.cantidad * it.precio).toFixed(2)}
-                </span>
-            </div>
-        </div>
-    ))}
-</div>
-
-            {/* RESUMEN FINANCIERO EDITABLE AL TOCAR */}
-            <div 
+            <div
                 onClick={editarAnticipo}
                 className="flex justify-between items-center px-6 py-4 mb-6 bg-slate-900 rounded-[2rem] text-white shadow-xl relative overflow-hidden cursor-pointer active:scale-95 transition-transform"
             >
@@ -179,18 +167,17 @@ const OrderCard = ({ p, onToggleEstado, onPrint }) => {
                 </div>
             </div>
 
-            {/* CONTROLES DE ESTADO GENERAL */}
             <div className="flex gap-3">
-                <button 
-                    onClick={() => onToggleEstado(p.id, 'entregado', p.entregado)} 
+                <button
+                    onClick={() => onToggleEstado(p.id, 'entregado', p.entregado)}
                     className={`flex-[2] py-4 rounded-2xl text-[9px] font-black uppercase tracking-[0.2em] tap-soft transition-all ${
                         p.entregado ? 'bg-emerald-500 text-white shadow-md shadow-emerald-100' : 'bg-slate-100 text-slate-400'
                     }`}
                 >
                     {p.entregado ? 'Pedido Entregado ✓' : 'Marcar Entrega Total'}
                 </button>
-                <button 
-                    onClick={() => onToggleEstado(p.id, 'pagado', p.pagado)} 
+                <button
+                    onClick={() => onToggleEstado(p.id, 'pagado', p.pagado)}
                     className={`flex-1 rounded-2xl tap-soft border-2 transition-all flex items-center justify-center ${
                         p.pagado ? 'bg-blue-600 border-blue-600 text-white' : 'bg-white border-slate-100 text-slate-300'
                     }`}
@@ -202,14 +189,13 @@ const OrderCard = ({ p, onToggleEstado, onPrint }) => {
     );
 };
 
-// ... (OrderList se mantiene igual que tu código original)
 const OrderList = ({ pedidos, view, searchTerm, onToggleEstado, onPrint }) => {
     const pedidosFiltrados = pedidos
         .filter(p => view === 'agenda' ? !p.entregado : p.entregado)
         .filter(p => p.cliente.toLowerCase().includes(searchTerm.toLowerCase()));
 
     return (
-        <div className="space-y-4 px-2">
+        <div className="px-2">
             <div className="flex items-center justify-between mb-6">
                 <div>
                     <h2 className="text-2xl font-serif italic text-slate-800 tracking-tight leading-none">
@@ -226,16 +212,18 @@ const OrderList = ({ pedidos, view, searchTerm, onToggleEstado, onPrint }) => {
                 </div>
             </div>
 
-            {pedidosFiltrados.length > 0 ? (
-                pedidosFiltrados.map(p => (
-                    <OrderCard key={p.id} p={p} onToggleEstado={onToggleEstado} onPrint={onPrint} />
-                ))
-            ) : (
-                <div className="text-center py-24">
-                    <div className="text-4xl mb-4 opacity-20">🥖</div>
-                    <p className="opacity-30 italic text-slate-500 text-sm font-medium">No hay registros</p>
-                </div>
-            )}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {pedidosFiltrados.length > 0 ? (
+                    pedidosFiltrados.map(p => (
+                        <OrderCard key={p.id} p={p} onToggleEstado={onToggleEstado} onPrint={onPrint} />
+                    ))
+                ) : (
+                    <div className="text-center py-24 md:col-span-2">
+                        <div className="text-4xl mb-4 opacity-20">🥖</div>
+                        <p className="opacity-30 italic text-slate-500 text-sm font-medium">No hay registros</p>
+                    </div>
+                )}
+            </div>
         </div>
     );
 };
