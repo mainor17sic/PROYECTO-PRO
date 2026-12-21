@@ -10,8 +10,8 @@ import SearchFab from './components/SearchFab';
 import { OrderFormProvider } from './context/OrderFormContext';
 
 const PRODUCTOS_MENU = [
-    { nombre: "Pirujitos 🥖", precio: 1 },
-    { nombre: "Pirujos Grande 🥖", precio: 1 },
+    { nombre: "Pirujo 🥖", precio: 1 },
+    { nombre: "Pirujos Grande 🥖", precio: 15 },
     { nombre: "Pastelitos 🥯", precio: 2 },
     { nombre: "Dulce 🥐", precio: 1 },
     { nombre: "Torta 🍪", precio: 10 },
