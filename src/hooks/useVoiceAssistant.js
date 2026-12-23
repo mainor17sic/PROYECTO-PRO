@@ -46,21 +46,46 @@ const palabrasANumero = (token) => {
     return NaN;
 };
 
+// ============================================================
+// EXTRACCIÓN DE PRODUCTOS (sin solapamiento)
+// ============================================================
 const extraerProductos = (frase) => {
     const norm = normalizar(frase);
-    const candidatos = [];
+    const matches = [];
+
+    // 1. Buscar todas las apariciones de cada clave
     for (const alias of ALIAS_PRODUCTOS) {
         for (const clave of alias.claves) {
-            const idx = norm.indexOf(clave);
-            if (idx !== -1) {
-                candidatos.push({ idx, menu: alias.menu, clave });
-                break;
+            let fromIndex = 0;
+            let idx = norm.indexOf(clave, fromIndex);
+            while (idx !== -1) {
+                matches.push({ idx, len: clave.length, menu: alias.menu, clave });
+                fromIndex = idx + clave.length;
+                idx = norm.indexOf(clave, fromIndex);
             }
         }
     }
-    candidatos.sort((a, b) => a.idx - b.idx);
+
+    // 2. Ordenar por longitud descendente (primero las frases más largas)
+    matches.sort((a, b) => b.len - a.len);
+
+    // 3. Eliminar coincidencias que se solapen (ej: "torta" dentro de "torta grande")
+    const sinSolapamiento = [];
+    for (const m of matches) {
+        const solapa = sinSolapamiento.some(k =>
+            m.idx < k.idx + k.len && m.idx + m.len > k.idx
+        );
+        if (!solapa) {
+            sinSolapamiento.push(m);
+        }
+    }
+
+    // 4. Ordenar por posición en la frase
+    sinSolapamiento.sort((a, b) => a.idx - b.idx);
+
+    // 5. Extraer la cantidad más cercana antes de cada producto
     const resultados = [];
-    for (const c of candidatos) {
+    for (const c of sinSolapamiento) {
         const antes = norm.slice(0, c.idx).split(/\s+/).filter(Boolean);
         let cant = 1;
         for (let i = antes.length - 1; i >= 0; i--) {
@@ -70,7 +95,17 @@ const extraerProductos = (frase) => {
         }
         resultados.push({ cant, menu: c.menu, clave: c.clave });
     }
-    return resultados;
+
+    // 6. Consolidar si el mismo menú aparece varias veces en la frase
+    const consolidados = {};
+    for (const r of resultados) {
+        if (!consolidados[r.menu]) {
+            consolidados[r.menu] = { cant: 0, menu: r.menu, clave: r.clave };
+        }
+        consolidados[r.menu].cant += r.cant;
+    }
+
+    return Object.values(consolidados);
 };
 
 const esAfirmativo = (frase) => /^(si|sip|claro|correcto|afirmativo|yes|ok|okay|va|simon)$/.test(normalizar(frase));
@@ -467,7 +502,7 @@ export function useVoiceAssistant({ activo, onActivar, onDesactivar, orderForm }
             }
             const encontrados = extraerProductos(fraseOriginal);
             if (encontrados.length === 0) {
-                hablar('No tengo eso en el menú. Los productos son pirujitos, pirujos grande, pastelitos, dulce, torta y lagarto.');
+                hablar('No tengo eso en el menú. Diga el nombre del producto.');
                 return;
             }
             const nuevos = of.itemsForm.map(it => {
