@@ -8,7 +8,8 @@ const ALIAS_PRODUCTOS = [
     { claves: ["pirujo grande", "pirujos grandes", "pirujos grande"], menu: "Pirujos Grande 🥖" },
     { claves: ["pastelito", "pastelitos"], menu: "Pastelitos 🥯" },
     { claves: ["dulce", "dulces"], menu: "Dulce 🥐" },
-    { claves: ["torta", "tortas"], menu: "Torta 🍪" },
+    { claves: ["torta pequeña", "tortas pequeñas", "torta pequeñas", "tortas pequeña"], menu: "Torta Pequeña 🍪" },
+    { claves: ["torta grande", "tortas grandes", "tortas grande", "torta grandes"], menu: "Torta Grande 🍪" },
     { claves: ["lagarto", "lagartos"], menu: "Lagarto 🐊" }
 ];
 
