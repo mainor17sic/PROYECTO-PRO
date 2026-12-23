@@ -14,7 +14,7 @@ const PRODUCTOS_MENU = [
     { nombre: "Pirujos Grande 🥖", precio: 15 },
     { nombre: "Pastelitos 🥯", precio: 2 },
     { nombre: "Dulce 🥐", precio: 1 },
-    { nombre: "Torta Pequeña 🍪", precio: 20 },
+    { nombre: "Torta 🍪", precio: 20 },
     { nombre: "Torta Grande 🍪", precio: 25 },
     { nombre: "Lagarto 🐊", precio: 15 }
 ];
